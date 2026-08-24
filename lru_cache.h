@@ -26,7 +26,11 @@
 // ---------------------------------------------------------------------------
 class LRUCache {
 public:
-    explicit LRUCache(int capacity) : cap_(capacity) {}
+    // Clamp to >= 1. A capacity of 0 would break the eviction-first invariant:
+    // put() sees size >= cap, evicts (a no-op on an empty cache), then inserts
+    // anyway -- so the cache would grow unbounded. Rejecting the value up front
+    // keeps every later operation honest.
+    explicit LRUCache(int capacity) : cap_(capacity < 1 ? 1 : capacity) {}
 
     bool get(int key);  // true on hit; promotes key to most-recent
     void put(int key);  // insert, or refresh recency if already present

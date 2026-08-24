@@ -14,7 +14,8 @@
 // no recency or frequency bookkeeping at all. O(1) for every operation.
 class FIFOCachePolicy : public CachePolicy {
 public:
-    explicit FIFOCachePolicy(int capacity) : cap_(capacity) {}
+    // Clamp to >= 1: see LRUCache for why non-positive capacities are rejected.
+    explicit FIFOCachePolicy(int capacity) : cap_(capacity < 1 ? 1 : capacity) {}
 
     bool access(int key) override;  // membership only -- FIFO ignores use order
     void insert(int key) override;

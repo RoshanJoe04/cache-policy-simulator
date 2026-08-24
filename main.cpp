@@ -41,10 +41,6 @@ void run_policy(const std::vector<int>& requests, Policy& policy) {
               << std::string(30, '-') << "\n";
 }
 
-}  // namespace
-
-namespace {
-
 // Worker for the thread-safety demo: hammer access/insert on a shared policy.
 // Every miss inserts, and the capacity is tiny, so the cache constantly thrashes
 // and the check-then-act race window is maximally wide.

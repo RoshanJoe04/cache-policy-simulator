@@ -27,7 +27,8 @@
 // ---------------------------------------------------------------------------
 class LFUCachePolicy : public CachePolicy {
 public:
-    explicit LFUCachePolicy(int capacity) : cap_(capacity) {}
+    // Clamp to >= 1: see LRUCache for why non-positive capacities are rejected.
+    explicit LFUCachePolicy(int capacity) : cap_(capacity < 1 ? 1 : capacity) {}
 
     bool access(int key) override;
     void insert(int key) override;

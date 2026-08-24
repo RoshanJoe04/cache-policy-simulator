@@ -24,8 +24,8 @@ void LRUCache::put(int key) {
 void LRUCache::evict() {
     if (map_.empty())
         return;
-    int lru = list_.back();  // least recently used sits at the tail
-    map_.erase(lru);
+    const int victim = list_.back();  // least recently used sits at the tail
+    map_.erase(victim);
     list_.pop_back();
     ++evictions_;
 }

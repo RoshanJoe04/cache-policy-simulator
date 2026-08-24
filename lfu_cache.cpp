@@ -6,17 +6,23 @@ bool LFUCachePolicy::access(int key) {
         return false;
 
     Entry& e = found->second;
-    std::list<int>& oldBucket = buckets_[e.freq];
-    oldBucket.erase(e.it);  // O(1): we stored the iterator
+    const int old_freq = e.freq;
+    std::list<int>& old_bucket = buckets_[old_freq];
+    old_bucket.erase(e.it);  // O(1): we stored the iterator
 
-    // If we emptied the minimum bucket, the key just promoted to the next
-    // frequency, so minFreq_ can only rise by one.
-    if (oldBucket.empty() && e.freq == minFreq_)
-        ++minFreq_;
+    // Drop the bucket entry itself once empty -- otherwise buckets_ accumulates
+    // one dead list per frequency ever seen. If we emptied the minimum bucket,
+    // the key just promoted to the next frequency, so minFreq_ rises by one.
+    if (old_bucket.empty()) {
+        buckets_.erase(old_freq);
+        if (old_freq == minFreq_)
+            ++minFreq_;
+    }
 
     ++e.freq;
-    buckets_[e.freq].push_front(key);  // most-recent goes to the front
-    e.it = buckets_[e.freq].begin();
+    std::list<int>& new_bucket = buckets_[e.freq];
+    new_bucket.push_front(key);  // most-recent goes to the front
+    e.it = new_bucket.begin();
     return true;
 }
 
@@ -34,11 +40,18 @@ void LFUCachePolicy::insert(int key) {
 void LFUCachePolicy::remove() {
     if (map_.empty())
         return;
-    while (buckets_[minFreq_].empty())
+    // find(), not operator[]: scanning with [] would *insert* an empty list at
+    // every frequency we skip past, growing buckets_ while searching.
+    auto bucket = buckets_.find(minFreq_);
+    while (bucket == buckets_.end() || bucket->second.empty()) {
         ++minFreq_;
+        bucket = buckets_.find(minFreq_);
+    }
 
-    int victim = buckets_[minFreq_].back();  // LRU among the min-frequency keys
-    buckets_[minFreq_].pop_back();
+    int victim = bucket->second.back();  // LRU among the min-frequency keys
+    bucket->second.pop_back();
+    if (bucket->second.empty())
+        buckets_.erase(bucket);
     map_.erase(victim);
     ++evictions_;
 }
