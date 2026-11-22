@@ -1,4 +1,5 @@
 #include <cstdlib>
+#include <functional>  // std::ref
 #include <iomanip>
 #include <iostream>
 #include <random>
@@ -10,6 +11,10 @@
 #include "fifo_cache.h"
 #include "lfu_cache.h"
 #include "lru_cache.h"
+
+#ifndef _WIN32
+#include <sys/wait.h>  // WIFEXITED / WEXITSTATUS for decoding std::system()
+#endif
 
 namespace {
 
@@ -125,9 +130,34 @@ void demo_thread_safety(const char* exe_path) {
     // occasionally, a "survived" run that still produced a wrong result).
     std::cout << "unsafe: spawning child with the raw (unsynchronized) LRUCache...\n"
               << std::flush;
-    const std::string cmd = std::string("\"") + exe_path + "\" --unsafe";
-    const int code = std::system(cmd.c_str());
-    if (code == 0)
+    std::string cmd = std::string("\"") + exe_path + "\" --unsafe";
+#ifdef _WIN32
+    // std::system runs `cmd.exe /c <cmd>`. cmd.exe has quirky rules under which
+    // it may strip the first and last quote of the line; wrapping the whole
+    // command in one extra pair is the standard idiom that keeps the quoted
+    // exe path intact no matter what characters the path contains.
+    cmd = "\"" + cmd + "\"";
+#endif
+    const int status = std::system(cmd.c_str());
+
+    // On Windows std::system returns the child's exit code directly. On POSIX
+    // it returns a wait() status that must be decoded first.
+    bool launched = status != -1;
+    bool clean_exit = status == 0;
+    int code = status;
+#ifndef _WIN32
+    if (launched && WIFEXITED(status)) {
+        code = WEXITSTATUS(status);
+        clean_exit = code == 0;
+        launched = code != 127;  // 127 = shell could not find/run the program
+    } else if (launched && WIFSIGNALED(status)) {
+        code = -WTERMSIG(status);  // negative = killed by this signal number
+    }
+#endif
+
+    if (!launched)
+        std::cout << "  -> could not launch the child process\n";
+    else if (clean_exit)
         std::cout << "  -> child finished without crashing (still UB; nondeterministic)\n";
     else
         std::cout << "  -> child terminated abnormally (exit code " << code
