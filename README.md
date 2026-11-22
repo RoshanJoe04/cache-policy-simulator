@@ -93,11 +93,25 @@ resets to 1 on insert, so tracking it is amortized O(1).
 
 ### Sample output (capacity 3, classic page-replacement string)
 
+Each policy prints a block like this (summarised in the table below):
+
 ```
-Policy    : LRU    Hits: 8   Misses: 12  Hit rate: 40.0%
-Policy    : LFU    Hits: 9   Misses: 11  Hit rate: 45.0%
-Policy    : FIFO   Hits: 5   Misses: 15  Hit rate: 25.0%
+Policy    : LRU
+Hits      : 8
+Misses    : 12
+Evictions : 9
+Total req : 20
+Hit rate  : 40.0%
+------------------------------
 ```
+
+| Policy | Hits | Misses | Evictions | Hit rate |
+|--------|------|--------|-----------|----------|
+| LRU    | 8    | 12     | 9         | 40.0%    |
+| LFU    | 9    | 11     | 8         | 45.0%    |
+| FIFO   | 5    | 15     | 12        | 25.0%    |
+
+(Evictions = misses − capacity, because the first 3 misses fill empty slots.)
 
 LFU wins here because a few hot keys (`1`, `2`, `0`, `3`) dominate, and LFU keeps
 them around by frequency — whereas FIFO throws out anything regardless of use.
@@ -143,9 +157,10 @@ defend under time pressure.
 **4. What's the difference between FIFO and LRU, and why does LRU do better?**
 FIFO evicts by *insertion order*, ignoring how often a key is touched; a hot key
 can be replaced the moment an older hot key leaves. LRU evicts by *recency of
-use*, so recently-touched (likely hot) keys survive. The classic counterexample
-of pure `recency` vs pure `frequency` is `Belady's anomaly / the 0,1,2,...` case
-where LFU beats LRU when a few keys dominate — exactly the run above.
+use*, so recently-touched (likely hot) keys survive. Recency vs. frequency is a
+separate trade-off: when a few keys dominate, LFU can beat LRU — exactly the run
+above. (Don't confuse this with *Belady's anomaly*, which is FIFO getting *more*
+misses when given *more* capacity; LRU is a stack algorithm and never does that.)
 
 ## Why the "standalone LRU" exists
 
