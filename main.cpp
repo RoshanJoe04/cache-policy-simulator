@@ -1,3 +1,4 @@
+#include <chrono>
 #include <cstdlib>
 #include <functional>  // std::ref
 #include <iomanip>
@@ -12,8 +13,15 @@
 #include "lfu_cache.h"
 #include "lru_cache.h"
 
-#ifndef _WIN32
-#include <sys/wait.h>  // WIFEXITED / WEXITSTATUS for decoding std::system()
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
+#include <csignal>
+#include <sys/wait.h>
+#include <unistd.h>
 #endif
 
 namespace {
@@ -96,6 +104,83 @@ void unsafe_stress(int cap) {
               << " (cap " << cap << ")\n";
 }
 
+struct ChildResult {
+    bool launched = false;
+    bool timed_out = false;
+    int code = 0;  // exit code; on POSIX, negative = killed by that signal
+};
+
+// Re-runs this executable with "--unsafe" WITHOUT going through a shell (so
+// no quoting/injection issues with unusual paths) and kills it if it has not
+// finished within timeout_ms: a corrupted std::list can make the child spin
+// forever instead of crashing, which used to hang the whole demo.
+ChildResult run_unsafe_child(const char* exe_path, int timeout_ms) {
+    ChildResult r;
+#ifdef _WIN32
+    (void)exe_path;
+    char self[MAX_PATH];
+    const DWORD n = GetModuleFileNameA(nullptr, self, MAX_PATH);
+    if (n == 0 || n == MAX_PATH)
+        return r;
+    std::string cmdline = std::string("\"") + self + "\" --unsafe";
+    STARTUPINFOA si{};
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessA(self, &cmdline[0], nullptr, nullptr, FALSE, 0, nullptr,
+                        nullptr, &si, &pi))
+        return r;
+    r.launched = true;
+    if (WaitForSingleObject(pi.hProcess, static_cast<DWORD>(timeout_ms)) ==
+        WAIT_TIMEOUT) {
+        TerminateProcess(pi.hProcess, 1);
+        WaitForSingleObject(pi.hProcess, INFINITE);
+        r.timed_out = true;
+    }
+    DWORD exit_code = 0;
+    GetExitCodeProcess(pi.hProcess, &exit_code);
+    r.code = static_cast<int>(exit_code);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+#else
+    std::cout << std::flush;  // don't duplicate buffered output into the child
+    const pid_t pid = fork();
+    if (pid < 0)
+        return r;
+    if (pid == 0) {
+        char flag[] = "--unsafe";
+        char* args[] = {const_cast<char*>(exe_path), flag, nullptr};
+        execv("/proc/self/exe", args);  // Linux: exact binary, any argv[0]
+        execvp(exe_path, args);         // elsewhere: fall back to argv[0]
+        _exit(127);
+    }
+    int status = 0;
+    pid_t done = 0;
+    for (int waited = 0; waited < timeout_ms; waited += 20) {
+        done = waitpid(pid, &status, WNOHANG);
+        if (done != 0)
+            break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    if (done == 0) {
+        kill(pid, SIGKILL);
+        waitpid(pid, &status, 0);
+        r.launched = true;
+        r.timed_out = true;
+        return r;
+    }
+    if (done < 0)
+        return r;
+    if (WIFEXITED(status)) {
+        r.code = WEXITSTATUS(status);
+        r.launched = r.code != 127;  // 127 = exec failed
+    } else if (WIFSIGNALED(status)) {
+        r.launched = true;
+        r.code = -WTERMSIG(status);
+    }
+#endif
+    return r;
+}
+
 void demo_thread_safety(const char* exe_path) {
     std::cout << "\n=== Thread-safety demo (LRU) ===\n" << std::flush;
 
@@ -130,37 +215,18 @@ void demo_thread_safety(const char* exe_path) {
     // occasionally, a "survived" run that still produced a wrong result).
     std::cout << "unsafe: spawning child with the raw (unsynchronized) LRUCache...\n"
               << std::flush;
-    std::string cmd = std::string("\"") + exe_path + "\" --unsafe";
-#ifdef _WIN32
-    // std::system runs `cmd.exe /c <cmd>`. cmd.exe has quirky rules under which
-    // it may strip the first and last quote of the line; wrapping the whole
-    // command in one extra pair is the standard idiom that keeps the quoted
-    // exe path intact no matter what characters the path contains.
-    cmd = "\"" + cmd + "\"";
-#endif
-    const int status = std::system(cmd.c_str());
+    const ChildResult r = run_unsafe_child(exe_path, /*timeout_ms=*/10000);
 
-    // On Windows std::system returns the child's exit code directly. On POSIX
-    // it returns a wait() status that must be decoded first.
-    bool launched = status != -1;
-    bool clean_exit = status == 0;
-    int code = status;
-#ifndef _WIN32
-    if (launched && WIFEXITED(status)) {
-        code = WEXITSTATUS(status);
-        clean_exit = code == 0;
-        launched = code != 127;  // 127 = shell could not find/run the program
-    } else if (launched && WIFSIGNALED(status)) {
-        code = -WTERMSIG(status);  // negative = killed by this signal number
-    }
-#endif
-
-    if (!launched)
+    if (!r.launched)
         std::cout << "  -> could not launch the child process\n";
-    else if (clean_exit)
+    else if (r.timed_out)
+        std::cout << "  -> child hung and was killed after 10 s: the corrupted "
+                     "list/map sent it into an endless loop. This is the data "
+                     "race the mutex prevents.\n";
+    else if (r.code == 0)
         std::cout << "  -> child finished without crashing (still UB; nondeterministic)\n";
     else
-        std::cout << "  -> child terminated abnormally (exit code " << code
+        std::cout << "  -> child terminated abnormally (exit code " << r.code
                   << "): concurrent mutation corrupted the list/map. This is the "
                      "data race the mutex prevents.\n";
     std::cout << std::flush;
@@ -171,6 +237,11 @@ void demo_thread_safety(const char* exe_path) {
 int main(int argc, char** argv) {
     // Child mode for the thread-safety demo (see demo_thread_safety).
     if (argc > 1 && std::string(argv[1]) == "--unsafe") {
+#ifdef _WIN32
+        // A crash here is expected; don't let Windows Error Reporting open a
+        // "stopped working" dialog that blocks the parent until dismissed.
+        SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
+#endif
         unsafe_stress(/*cap=*/2);
         return 0;
     }

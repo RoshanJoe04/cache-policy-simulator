@@ -11,7 +11,10 @@
 //                   bookkeeping on hit only (e.g. LRU recency, LFU frequency).
 //   insert(key)  -> bring a key into the cache. When at capacity the policy
 //                   evicts first (per its own rule) so the caller never has to
-//                   reason about capacity.
+//                   reason about capacity. Inserting a key that is ALREADY
+//                   cached counts as one use of it, exactly like access():
+//                   LRU refreshes recency, LFU bumps frequency, FIFO (which
+//                   ignores use order) leaves it where it is.
 //   remove()     -> explicitly evict one entry per this policy (no-op if empty).
 class CachePolicy {
 public:
