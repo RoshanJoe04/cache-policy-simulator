@@ -27,8 +27,10 @@ bool LFUCachePolicy::access(int key) {
 }
 
 void LFUCachePolicy::insert(int key) {
-    if (map_.find(key) != map_.end())
-        return;  // already cached; access() refreshes it
+    if (map_.find(key) != map_.end()) {
+        access(key);  // already cached: counts as a use (see CachePolicy)
+        return;
+    }
     if (static_cast<int>(map_.size()) >= cap_)
         remove();  // evict least frequently used (LRU tie-break) first
 

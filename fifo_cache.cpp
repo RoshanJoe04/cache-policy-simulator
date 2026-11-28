@@ -6,7 +6,7 @@ bool FIFOCachePolicy::access(int key) {
 
 void FIFOCachePolicy::insert(int key) {
     if (present_.find(key) != present_.end())
-        return;
+        return;  // already cached: FIFO order ignores uses (see CachePolicy)
     if (static_cast<int>(present_.size()) >= cap_)
         remove();
     queue_.push(key);
