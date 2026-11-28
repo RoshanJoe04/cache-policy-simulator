@@ -19,6 +19,17 @@ g++ -std=c++17 -Wall -Wextra \
 On Linux/glibc add `-pthread` to the link line if needed (MinGW-w64 links `std::thread`
 without it).
 
+### Tests
+
+```bash
+g++ -std=c++17 -O2 -I. tests/policy_test.cpp lru_cache.cpp lfu_cache.cpp fifo_cache.cpp -o policy_test
+./policy_test
+```
+
+A randomized differential test checks every policy against a slow, obviously
+correct reference model (linear scan) over thousands of random
+access/insert/remove sequences, plus a regression test for LFU `remove()`.
+
 ## Files
 
 | File | Purpose |
@@ -28,6 +39,7 @@ without it).
 | `lfu_cache.h/.cpp` | `LFUCachePolicy` — frequency buckets + `minFreq` |
 | `fifo_cache.h/.cpp` | `FIFOCachePolicy` — queue + membership set |
 | `main.cpp` | driver: policy comparison report + thread-safety demo |
+| `tests/policy_test.cpp` | differential tests against a reference model |
 
 ## Architecture
 
@@ -88,8 +100,11 @@ graining" is the defensible answer.
 | **FIFO** | O(1) | O(1) | O(1) | Queue + HashSet | evict the oldest *inserted* |
 
 All operations are O(1) **average case** because they ride on `std::unordered_map`
-(hash-table) lookups. `LFU`'s `minFreq_` only increases between insertions and
-resets to 1 on insert, so tracking it is amortized O(1).
+(hash-table) lookups. `LFU`'s `minFreq_` resets to 1 on every insert and rises
+by exactly one when a hit empties the minimum bucket, so the insert and access
+paths never search for it. One exception: an *explicit* `remove()` that empties
+the minimum bucket must find the next-lowest frequency, which can be far higher
+(1 -> 1,000,000), so it scans the live keys: O(capacity) in that case only.
 
 ### Sample output (capacity 3, classic page-replacement string)
 
