@@ -1,0 +1,933 @@
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Cache Simulator</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400..800&family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600;700&display=swap">
+<style>
+/* Layout: live demo is the hero — request tape on top, three policy lanes side by side, charts and the mutex demo below. */
+:root {
+  --bg: #eef1f5;
+  --surface: #ffffff;
+  --sunk: #e4e8ef;
+  --ink: #141a2a;
+  --muted: #5d667a;
+  --line: #d3d9e3;
+  --lru: #0d877c;
+  --lfu: #b87300;
+  --fifo: #c2386b;
+  --hit: #1c9453;
+  --miss: #d23f3f;
+  --lru-soft: #0d877c1f;
+  --lfu-soft: #b873001f;
+  --fifo-soft: #c2386b1f;
+  --miss-soft: #d23f3f1a;
+  --shadow: 0 1px 2px #141a2a14, 0 6px 22px -8px #141a2a26;
+  --f-display: "Bricolage Grotesque", "Segoe UI", system-ui, sans-serif;
+  --f-body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --f-mono: "JetBrains Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
+  --node: 50px;
+  --gap: 10px;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0b0f19; --surface: #121927; --sunk: #0e1420; --ink: #e8edf6; --muted: #8e98ae; --line: #232c3f;
+    --lru: #36c9ba; --lfu: #f2ab33; --fifo: #f26b9e; --hit: #47cc7f; --miss: #f26d6d;
+    --lru-soft: #36c9ba26; --lfu-soft: #f2ab3326; --fifo-soft: #f26b9e26; --miss-soft: #f26d6d1f;
+    --shadow: 0 1px 2px #0006, 0 10px 30px -10px #000a;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0b0f19; --surface: #121927; --sunk: #0e1420; --ink: #e8edf6; --muted: #8e98ae; --line: #232c3f;
+  --lru: #36c9ba; --lfu: #f2ab33; --fifo: #f26b9e; --hit: #47cc7f; --miss: #f26d6d;
+  --lru-soft: #36c9ba26; --lfu-soft: #f2ab3326; --fifo-soft: #f26b9e26; --miss-soft: #f26d6d1f;
+  --shadow: 0 1px 2px #0006, 0 10px 30px -10px #000a;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body {
+  background: var(--bg);
+  background-image: radial-gradient(var(--line) 1px, transparent 1.2px);
+  background-size: 22px 22px;
+  color: var(--ink);
+  font-family: var(--f-body);
+  font-size: 15px;
+  line-height: 1.55;
+}
+.wrap {
+  max-width: 1240px;
+  margin: 0 auto;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 28px 64px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 28px;
+}
+h1, h2, h3 { font-family: var(--f-display); text-wrap: balance; margin: 0; letter-spacing: -0.02em; }
+p { margin: 0; }
+code, .mono { font-family: var(--f-mono); }
+button, select, input { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--lru); outline-offset: 2px; }
+
+/* ---------- hero ---------- */
+.hero { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 28px; align-items: end; }
+.eyebrow { font-family: var(--f-mono); font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); display: flex; flex-wrap: wrap; gap: 6px 14px; }
+.eyebrow span::before { content: "▪ "; color: var(--lru); }
+.eyebrow span:nth-child(2)::before { color: var(--lfu); }
+.eyebrow span:nth-child(3)::before { color: var(--fifo); }
+.eyebrow span:nth-child(4)::before { content: "· "; color: var(--muted); }
+h1 { font-size: clamp(44px, 7.4vw, 92px); font-weight: 800; line-height: 0.92; margin-top: 12px; letter-spacing: -0.045em; }
+h1 em { font-style: normal; font-weight: 400; color: var(--muted); }
+.lede { margin-top: 14px; max-width: 58ch; color: var(--muted); font-size: 16px; }
+.score { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.score-card { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 14px 14px 12px; box-shadow: var(--shadow); position: relative; overflow: hidden; }
+.score-card .nm { font-family: var(--f-mono); font-weight: 700; font-size: 13px; letter-spacing: 0.06em; color: var(--c); }
+.score-card .big { font-family: var(--f-display); font-size: clamp(30px, 3.6vw, 44px); font-weight: 700; line-height: 1; margin-top: 6px; font-variant-numeric: tabular-nums; }
+.score-card .big small { font-size: 0.45em; font-weight: 500; color: var(--muted); margin-left: 2px; }
+.score-card .sub { font-size: 12px; color: var(--muted); margin-top: 6px; font-variant-numeric: tabular-nums; font-family: var(--f-mono); }
+.score-card .bar { position: absolute; left: 0; bottom: 0; height: 3px; background: var(--c); width: 0; transition: width .5s cubic-bezier(.2,.8,.2,1); }
+.score-card.lead::after { content: "leading"; position: absolute; top: 12px; right: 12px; font-size: 10px; font-family: var(--f-mono); text-transform: uppercase; letter-spacing: .08em; color: var(--c); background: var(--soft); padding: 2px 6px; border-radius: 99px; }
+
+/* ---------- console (controls + tape) ---------- */
+.console { background: var(--surface); border: 1px solid var(--line); border-radius: 18px; box-shadow: var(--shadow); padding: 16px; display: grid; gap: 14px; }
+.controls { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; }
+.btn { border: 1px solid var(--line); background: var(--sunk); border-radius: 10px; height: 38px; min-width: 38px; padding: 0 12px; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 6px; font-weight: 500; transition: background .15s, border-color .15s, transform .1s; }
+.btn:hover { border-color: var(--muted); }
+.btn:active { transform: translateY(1px); }
+.btn.primary { background: var(--ink); color: var(--bg); border-color: var(--ink); min-width: 96px; }
+.btn svg { width: 15px; height: 15px; fill: currentColor; }
+.group { display: inline-flex; gap: 6px; align-items: center; }
+.lbl { font-family: var(--f-mono); font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); }
+.cap-val { font-family: var(--f-mono); font-weight: 700; min-width: 22px; text-align: center; font-size: 16px; }
+select, input[type="text"] { height: 38px; border-radius: 10px; border: 1px solid var(--line); background: var(--sunk); padding: 0 10px; }
+select { max-width: 100%; min-width: 0; }
+.group.grow { flex: 0 1 auto; min-width: 0; }
+.group.grow select { flex: 1 1 auto; width: 100%; }
+input[type="range"] { accent-color: var(--lru); width: 110px; }
+.spacer { flex: 1 1 auto; }
+.stepinfo { font-family: var(--f-mono); font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.stepinfo b { color: var(--ink); }
+.custom { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.custom input { flex: 1 1 260px; min-width: 0; font-family: var(--f-mono); font-size: 13px; }
+.custom .err { color: var(--miss); font-size: 13px; }
+
+.tape { display: flex; flex-wrap: wrap; gap: 6px; padding-top: 2px; }
+.chip { width: 38px; border: 0; background: none; padding: 0; cursor: pointer; display: grid; gap: 4px; justify-items: center; }
+.chip .k { width: 38px; height: 38px; border-radius: 9px; border: 1px solid var(--line); background: var(--sunk); display: grid; place-items: center; font-family: var(--f-mono); font-weight: 600; font-size: 15px; transition: background .2s, color .2s, transform .2s, border-color .2s; }
+.chip.past .k { background: var(--surface); }
+.chip.now .k { background: var(--ink); color: var(--bg); border-color: var(--ink); transform: translateY(-3px); box-shadow: 0 6px 14px -6px var(--ink); }
+.chip .dots { display: flex; gap: 3px; height: 7px; }
+.chip .dots i { width: 7px; height: 7px; border-radius: 2px; border: 1px solid transparent; }
+.chip.past .dots i, .chip.now .dots i { border-color: var(--line); }
+.chip .dots i.h { border-color: transparent; }
+.chip .dots i.h.lru { background: var(--lru); }
+.chip .dots i.h.lfu { background: var(--lfu); }
+.chip .dots i.h.fifo { background: var(--fifo); }
+.chip .t { font-family: var(--f-mono); font-size: 9.5px; color: var(--muted); line-height: 1; }
+.legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--muted); font-family: var(--f-mono); }
+.legend i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; }
+
+/* ---------- lanes ---------- */
+.lanes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.lane { background: var(--surface); border: 1px solid var(--line); border-radius: 18px; box-shadow: var(--shadow); padding: 16px 16px 14px; display: grid; gap: 12px; align-content: start; min-width: 0; position: relative; }
+.lane-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+.lane h2 { font-size: 30px; font-weight: 800; color: var(--c); line-height: 1; }
+.lane .rule { font-size: 13px; color: var(--muted); }
+.lane .ds { font-family: var(--f-mono); font-size: 11.5px; color: var(--muted); background: var(--sunk); border-radius: 8px; padding: 6px 8px; overflow-wrap: anywhere; line-height: 1.5; }
+.lane .ds b { color: var(--c); font-weight: 600; }
+.verdict { height: 34px; border-radius: 10px; display: flex; align-items: center; gap: 8px; padding: 0 10px; font-family: var(--f-mono); font-size: 13px; background: var(--sunk); color: var(--muted); transition: background .25s, color .25s; overflow: hidden; white-space: nowrap; }
+.verdict .tag { font-weight: 700; letter-spacing: .06em; }
+.verdict.hit { background: var(--lru-soft); color: var(--hit); }
+.verdict.miss { background: var(--miss-soft); color: var(--miss); }
+.verdict .x { color: var(--ink); }
+
+.stage { position: relative; border-radius: 12px; background: var(--sunk); overflow: hidden; transition: height .35s; }
+.slot { position: absolute; width: var(--node); height: var(--node); border-radius: 12px; border: 1.5px dashed var(--line); }
+.side { position: absolute; font-family: var(--f-mono); font-size: 10.5px; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; line-height: 1.2; transition: top .35s; }
+.link { position: absolute; font-family: var(--f-mono); font-size: 12px; color: var(--muted); width: var(--node); text-align: center; line-height: var(--gap); height: var(--gap); }
+.bhead { position: absolute; width: calc(var(--node) + 12px); margin-left: -6px; white-space: nowrap; text-align: center; font-family: var(--f-mono); font-size: 11px; color: var(--muted); transition: left .45s cubic-bezier(.2,.8,.2,1), opacity .3s; padding: 2px 0; border-radius: 6px; }
+.bhead.min { color: var(--c); font-weight: 700; background: var(--soft); }
+.bcol { position: absolute; border-radius: 12px; background: var(--surface); opacity: .55; transition: left .45s cubic-bezier(.2,.8,.2,1), height .35s; }
+.node {
+  position: absolute; left: 0; top: 0; width: var(--node); height: var(--node); border-radius: 12px;
+  background: var(--surface); border: 1.5px solid var(--c); color: var(--ink);
+  display: grid; place-items: center; align-content: center; gap: 0;
+  transition: transform .5s cubic-bezier(.2,.8,.2,1), opacity .4s, background .3s, border-color .3s;
+  will-change: transform; z-index: 2;
+}
+.node b { font-family: var(--f-mono); font-size: 19px; font-weight: 700; line-height: 1; }
+.node small { font-family: var(--f-mono); font-size: 9.5px; color: var(--muted); line-height: 1; margin-top: 4px; }
+.node.victim { border-style: dashed; }
+.node.victim::after { content: "next out"; position: absolute; left: calc(100% + 8px); top: 50%; transform: translateY(-50%); font-family: var(--f-mono); font-size: 10px; color: var(--miss); white-space: nowrap; text-transform: uppercase; letter-spacing: .05em; }
+.node.fresh { background: var(--soft); }
+.node.pulse { animation: pulse .7s ease-out; }
+@keyframes pulse { 0% { box-shadow: 0 0 0 0 var(--c); } 100% { box-shadow: 0 0 0 14px transparent; } }
+.node.out { opacity: 0; border-color: var(--miss); background: var(--miss-soft); }
+.stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.stat { background: var(--sunk); border-radius: 10px; padding: 8px 8px 6px; min-width: 0; }
+.stat .v { font-family: var(--f-mono); font-weight: 700; font-size: 18px; font-variant-numeric: tabular-nums; line-height: 1.1; }
+.stat .n { font-size: 10.5px; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; font-family: var(--f-mono); }
+.stat.rate .v { color: var(--c); }
+
+.lru { --c: var(--lru); --soft: var(--lru-soft); }
+.lfu { --c: var(--lfu); --soft: var(--lfu-soft); }
+.fifo { --c: var(--fifo); --soft: var(--fifo-soft); }
+
+/* ---------- panels ---------- */
+.panels { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 16px; }
+.panel { background: var(--surface); border: 1px solid var(--line); border-radius: 18px; box-shadow: var(--shadow); padding: 18px; display: grid; gap: 10px; align-content: start; min-width: 0; }
+.panel h3 { font-size: 21px; font-weight: 700; }
+.panel .note { color: var(--muted); font-size: 13.5px; max-width: 62ch; }
+.chart { width: 100%; height: auto; display: block; overflow: visible; }
+.chart text { font-family: var(--f-mono); font-size: 10.5px; fill: var(--muted); }
+.chart .grid { stroke: var(--line); stroke-width: 1; }
+.anomaly { font-size: 13px; border-radius: 10px; padding: 8px 10px; background: var(--fifo-soft); color: var(--ink); }
+.anomaly b { color: var(--fifo); }
+
+/* ---------- threads ---------- */
+.threads { background: var(--surface); border: 1px solid var(--line); border-radius: 18px; box-shadow: var(--shadow); padding: 18px; display: grid; gap: 16px; }
+.threads-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px 20px; align-items: end; }
+.threads-head h3 { font-size: 26px; font-weight: 800; }
+.tgrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.tsim { border-radius: 14px; background: var(--sunk); padding: 14px; display: grid; gap: 12px; position: relative; overflow: hidden; min-width: 0; }
+.tsim-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+.tsim-head .t { font-family: var(--f-mono); font-weight: 700; font-size: 14px; }
+.badge { font-family: var(--f-mono); font-size: 11px; padding: 3px 8px; border-radius: 99px; border: 1px solid var(--line); background: var(--surface); white-space: nowrap; }
+.badge.ok { color: var(--hit); border-color: currentColor; }
+.badge.bad { color: var(--miss); border-color: currentColor; }
+.trows { display: grid; gap: 6px; }
+.trow { display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 8px; align-items: center; }
+.trow .id { font-family: var(--f-mono); font-size: 12px; font-weight: 700; color: var(--muted); }
+.trow .ph { font-family: var(--f-mono); font-size: 12px; padding: 5px 9px; border-radius: 8px; background: var(--surface); border: 1px solid var(--line); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transition: background .2s, border-color .2s, color .2s; }
+.trow .ph.crit { border-color: var(--lru); background: var(--lru-soft); }
+.trow .ph.wait { color: var(--muted); border-style: dashed; }
+.trow .ph.mut { border-color: var(--lfu); background: var(--lfu-soft); }
+.trow .ph.clash { border-color: var(--miss); background: var(--miss-soft); color: var(--miss); }
+.meter { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.meter .cell { width: 40px; height: 40px; border-radius: 10px; border: 1.5px dashed var(--line); display: grid; place-items: center; font-family: var(--f-mono); font-weight: 700; transition: all .25s; }
+.meter .cell.on { border: 1.5px solid var(--lru); background: var(--surface); }
+.meter .cell.over { border: 1.5px solid var(--miss); background: var(--miss-soft); color: var(--miss); animation: shake .4s; }
+.meter .capline { width: 2px; height: 46px; background: var(--ink); border-radius: 2px; margin: 0 4px; position: relative; }
+.meter .capline::after { content: "cap 2"; position: absolute; top: -16px; left: 50%; transform: translateX(-50%); font-family: var(--f-mono); font-size: 10px; color: var(--muted); white-space: nowrap; }
+@keyframes shake { 25% { transform: translateX(-3px); } 75% { transform: translateX(3px); } }
+.tcount { display: flex; gap: 16px; flex-wrap: wrap; font-family: var(--f-mono); font-size: 12px; color: var(--muted); }
+.tcount b { color: var(--ink); font-variant-numeric: tabular-nums; }
+.crash { position: absolute; inset: 0; background: color-mix(in srgb, var(--surface) 88%, transparent); display: grid; place-items: center; text-align: center; padding: 20px; backdrop-filter: blur(3px); }
+.crash .big { font-family: var(--f-display); font-weight: 800; font-size: 24px; color: var(--miss); }
+.crash code { font-size: 12.5px; color: var(--muted); display: block; margin-top: 6px; }
+
+/* ---------- footer ---------- */
+.foot { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 16px; }
+.tbl { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 13.5px; }
+th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+th { font-family: var(--f-mono); font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); font-weight: 500; }
+td.p { font-family: var(--f-mono); font-weight: 700; color: var(--c); }
+td.o { font-family: var(--f-mono); }
+pre { margin: 0; background: var(--sunk); border-radius: 12px; padding: 14px; overflow-x: auto; font-family: var(--f-mono); font-size: 12.5px; line-height: 1.6; }
+pre .c { color: var(--muted); }
+.copy { justify-self: start; }
+
+@media (max-width: 980px) {
+  .hero, .panels, .foot { grid-template-columns: minmax(0, 1fr); }
+  .lanes { grid-template-columns: minmax(0, 1fr); }
+  .tgrid { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 520px) {
+  .score { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+  .score-card { padding: 10px; }
+  .score-card.lead::after { display: none; }
+  .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .chip, .chip .k { width: 32px; }
+  .chip .k { height: 32px; font-size: 13px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition-duration: 0s !important; animation: none !important; }
+}
+</style>
+
+<div class="wrap">
+  <header class="hero">
+    <div>
+      <div class="eyebrow"><span>LRU</span><span>LFU</span><span>FIFO</span><span style="--x:0">C++17 · Strategy pattern · O(1) per op</span></div>
+      <h1>Cache<br>Simulator <em>live</em></h1>
+      <p class="lede">One request stream, three replacement policies. Every hit, miss and eviction plays out inside the real data structures: a doubly-linked list, frequency buckets with <code>minFreq_</code>, and a plain queue. The logic mirrors <code>lru_cache.cpp</code>, <code>lfu_cache.cpp</code> and <code>fifo_cache.cpp</code> line for line.</p>
+    </div>
+    <div class="score" id="score"></div>
+  </header>
+
+  <section class="console" aria-label="Playback controls and request stream">
+    <div class="controls">
+      <button class="btn primary" id="play" type="button"></button>
+      <div class="group">
+        <button class="btn" id="back" type="button" title="Step back (←)" aria-label="Step back"><svg viewBox="0 0 16 16"><path d="M3 2h2v12H3zM14 2v12L6 8z"/></svg></button>
+        <button class="btn" id="fwd" type="button" title="Step forward (→)" aria-label="Step forward"><svg viewBox="0 0 16 16"><path d="M11 2h2v12h-2zM2 2v12l8-6z"/></svg></button>
+        <button class="btn" id="reset" type="button" title="Back to an empty cache">Reset</button>
+      </div>
+      <div class="group">
+        <span class="lbl">Capacity</span>
+        <button class="btn" id="capDown" type="button" aria-label="Decrease capacity">−</button>
+        <span class="cap-val" id="capVal">3</span>
+        <button class="btn" id="capUp" type="button" aria-label="Increase capacity">+</button>
+      </div>
+      <div class="group">
+        <label class="lbl" for="speed">Speed</label>
+        <input type="range" id="speed" min="1" max="5" step="1" value="3">
+      </div>
+      <div class="group grow">
+        <label class="lbl" for="preset">Stream</label>
+        <select id="preset"></select>
+      </div>
+      <div class="spacer"></div>
+      <div class="stepinfo" id="stepinfo"></div>
+    </div>
+    <p class="note" id="presetNote" style="color:var(--muted);font-size:13.5px"></p>
+    <div class="tape" id="tape" role="list"></div>
+    <div class="custom" id="customRow" hidden>
+      <input type="text" id="customInput" aria-label="Custom request stream" placeholder="e.g. 1 2 3 1 4 1 5 2 1">
+      <button class="btn" id="customGo" type="button">Load stream</button>
+      <span class="err" id="customErr"></span>
+    </div>
+    <div class="legend"><span><i style="background:var(--lru)"></i>LRU hit</span><span><i style="background:var(--lfu)"></i>LFU hit</span><span><i style="background:var(--fifo)"></i>FIFO hit</span><span><i style="border:1px solid var(--line)"></i>miss</span><span>Space = play · ← → = step · click a key to jump</span></div>
+  </section>
+
+  <section class="lanes" id="lanes"></section>
+
+  <section class="panels">
+    <div class="panel">
+      <h3>Running hit rate</h3>
+      <p class="note">Cumulative hits ÷ requests after each step. The faint line is where each policy ends up; the solid part is how far playback has reached.</p>
+      <svg class="chart" id="runChart" viewBox="0 0 620 250" role="img" aria-label="Running hit rate per policy"></svg>
+    </div>
+    <div class="panel">
+      <h3>Capacity sweep</h3>
+      <p class="note">The same stream replayed at capacities 1 to 8. The ringed column is the capacity you are watching.</p>
+      <svg class="chart" id="sweepChart" viewBox="0 0 460 250" role="img" aria-label="Hits by cache capacity per policy"></svg>
+      <div class="anomaly" id="anomaly" hidden></div>
+    </div>
+  </section>
+
+  <section class="threads" id="threads">
+    <div class="threads-head">
+      <div>
+        <div class="eyebrow"><span>Stage 3 · thread safety</span></div>
+        <h3 style="margin-top:6px">Four threads, capacity 2, one mutex</h3>
+        <p class="note" style="margin-top:6px">The same workload as <code>demo_thread_safety()</code>: each thread loops <code>if (!access(k)) insert(k)</code>. On the left, <code>LRUCachePolicy</code> holds one <code>std::mutex</code> for each whole call. On the right, the raw <code>LRUCache</code> lets threads interleave the check-then-act on capacity.</p>
+      </div>
+      <button class="btn" id="tpause" type="button">Pause threads</button>
+    </div>
+    <div class="tgrid">
+      <div class="tsim" id="tsafe"></div>
+      <div class="tsim" id="tunsafe"></div>
+    </div>
+  </section>
+
+  <section class="foot">
+    <div class="panel">
+      <h3>Why each policy is O(1)</h3>
+      <div class="tbl">
+        <table>
+          <thead><tr><th>Policy</th><th>access</th><th>insert</th><th>evict</th><th>Structures</th><th>Evicts</th></tr></thead>
+          <tbody>
+            <tr class="lru"><td class="p">LRU</td><td class="o">O(1)</td><td class="o">O(1)</td><td class="o">O(1)</td><td>HashMap + doubly-linked list</td><td>least recently used</td></tr>
+            <tr class="lfu"><td class="p">LFU</td><td class="o">O(1)</td><td class="o">O(1)</td><td class="o">O(1)*</td><td>HashMap + freq buckets + minFreq</td><td>least frequent, LRU tie-break</td></tr>
+            <tr class="fifo"><td class="p">FIFO</td><td class="o">O(1)</td><td class="o">O(1)</td><td class="o">O(1)</td><td>queue + hash set</td><td>oldest inserted</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="note">Average case, riding on <code>std::unordered_map</code>. *LFU's <code>minFreq_</code> only climbs between inserts and resets to 1 on every insert, so its catch-up loop is amortized O(1).</p>
+    </div>
+    <div class="panel">
+      <h3>Run the real thing</h3>
+      <pre id="buildCmd"><span class="c"># build (MinGW-w64 or g++ on Linux; add -pthread on glibc)</span>
+g++ -std=c++17 -Wall -Wextra \
+    main.cpp lru_cache.cpp lfu_cache.cpp fifo_cache.cpp \
+    -o cache_sim
+./cache_sim</pre>
+      <button class="btn copy" id="copyBtn" type="button">Copy build command</button>
+      <p class="note">At capacity 3 on the default stream the binary prints LRU 8 hits, LFU 9, FIFO 5. This page reproduces the same numbers.</p>
+    </div>
+  </section>
+</div>
+
+<script>
+(() => {
+"use strict";
+const POLS = [
+  { id: "lru",  name: "LRU",  rule: "evicts the least recently used",
+    ds: "<b>unordered_map</b>&lt;int, list::iterator&gt; + <b>std::list</b>&lt;int&gt;",
+    top: "head · MRU", bottom: "tail · LRU" },
+  { id: "lfu",  name: "LFU",  rule: "evicts the least frequent, LRU among ties",
+    ds: "<b>map_</b>[key]→{freq, it} + <b>buckets_</b>[freq] + <b>minFreq_</b>" },
+  { id: "fifo", name: "FIFO", rule: "evicts the oldest insert, ignores use",
+    ds: "<b>std::queue</b>&lt;int&gt; + <b>unordered_set</b>&lt;int&gt;",
+    top: "back · push", bottom: "front · pop" },
+];
+
+/* seeded rng for reproducible streams */
+function rng(seed) { return () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; }; }
+function zipf(n, count, s, seed) {
+  const r = rng(seed), w = []; let tot = 0;
+  for (let i = 1; i <= n; i++) { tot += 1 / Math.pow(i, s); w.push(tot); }
+  const out = [];
+  for (let i = 0; i < count; i++) { const x = r() * tot; out.push(w.findIndex(v => v >= x) + 1); }
+  return out;
+}
+const rep = (arr, n) => Array.from({ length: n }, () => arr).flat();
+
+const PRESETS = [
+  { id: "main", name: "main.cpp reference string (20)", cap: 3,
+    keys: [7,0,1,2,0,3,0,4,2,3,0,3,2,1,2,0,1,7,0,1],
+    note: "The classic OS page-replacement string from main.cpp. At capacity 3 the C++ binary reports LRU 8, LFU 9, FIFO 5 hits. A few hot keys (0, 1, 2, 3) dominate, so frequency wins." },
+  { id: "belady", name: "Belady's anomaly (12)", cap: 3,
+    keys: [1,2,3,4,1,2,5,1,2,3,4,5],
+    note: "Step capacity from 3 to 4 and watch FIFO get fewer hits with more memory. LRU is a stack algorithm and can never do that. Check the capacity sweep." },
+  { id: "scan", name: "Hot keys + one-off scan (24)", cap: 3,
+    keys: [1,2,1,2,1,10,11,12,2,1,13,14,15,1,2,16,17,1,2,1,2,18,1,2],
+    note: "Keys 1 and 2 are hot; 10 to 18 are a one-time scan. LFU protects the hot pair by frequency. LRU and FIFO let the scan push them out." },
+  { id: "loop", name: "Loop one larger than cache (24)", cap: 3,
+    keys: rep([1,2,3,4], 6),
+    note: "A cyclic sweep over cap + 1 keys is LRU's worst case: every request evicts the key needed next, so LRU and FIFO score zero." },
+  { id: "shift", name: "Working-set shift (30)", cap: 3,
+    keys: [...rep([1,2,3], 5), ...rep([4,5,6], 5)],
+    note: "Keys 1 to 3 build up frequency 5, then the workload moves to 4 to 6. LFU keeps the stale keys and thrashes on the new ones. LRU adapts at once." },
+  { id: "zipf", name: "Zipf-skewed random (40)", cap: 3,
+    keys: zipf(9, 40, 1.1, 7),
+    note: "40 requests over 9 keys with Zipf skew (s = 1.1, seed 7). Realistic web-cache traffic: a handful of keys get most of the hits." },
+  { id: "custom", name: "Custom stream…", cap: 3, keys: [3,1,4,1,5,9,2,6,5,3,5,8,9,7,9,3,2,3,8,4],
+    note: "Type any integer keys separated by spaces or commas, up to 120 of them." },
+];
+
+/* ---------- simulation: mirrors the C++ policies exactly ---------- */
+function simulate(reqs, capIn) {
+  const cap = Math.max(1, capIn); // constructors clamp capacity to >= 1
+  const L = { list: [], last: new Map(), ev: 0 };
+  const F = { buckets: new Map(), freq: new Map(), min: 0, ev: 0 };
+  const Q = { q: [], inAt: new Map(), ev: 0 };
+  const hits = { lru: 0, lfu: 0, fifo: 0 };
+  const steps = [];
+  reqs.forEach((k, t) => {
+    const st = { k, t };
+    /* LRU: get() splices to front on hit; put() evicts the back when full */
+    {
+      let hit = false, victim = null;
+      const i = L.list.indexOf(k);
+      if (i >= 0) { hit = true; L.list.splice(i, 1); L.list.unshift(k); }
+      else {
+        if (L.list.length >= cap) { victim = L.list.pop(); L.last.delete(victim); L.ev++; }
+        L.list.unshift(k);
+      }
+      L.last.set(k, t);
+      if (hit) hits.lru++;
+      st.lru = { hit, victim, list: L.list.slice(), last: new Map(L.last), ev: L.ev, hits: hits.lru };
+    }
+    /* LFU: frequency buckets, most recent at FRONT, evict BACK of minFreq_ */
+    {
+      let hit = false, victim = null;
+      if (F.freq.has(k)) {
+        hit = true;
+        const f = F.freq.get(k), b = F.buckets.get(f);
+        b.splice(b.indexOf(k), 1);
+        if (!b.length) { F.buckets.delete(f); if (f === F.min) F.min++; }
+        F.freq.set(k, f + 1);
+        if (!F.buckets.has(f + 1)) F.buckets.set(f + 1, []);
+        F.buckets.get(f + 1).unshift(k);
+      } else {
+        if (F.freq.size >= cap) {
+          while (!F.buckets.has(F.min) || !F.buckets.get(F.min).length) F.min++;
+          const b = F.buckets.get(F.min);
+          victim = b.pop();
+          if (!b.length) F.buckets.delete(F.min);
+          F.freq.delete(victim); F.ev++;
+        }
+        if (!F.buckets.has(1)) F.buckets.set(1, []);
+        F.buckets.get(1).unshift(k);
+        F.freq.set(k, 1); F.min = 1;
+      }
+      if (hit) hits.lfu++;
+      const buckets = [...F.buckets.entries()].filter(([, v]) => v.length).sort((a, b) => a[0] - b[0]).map(([f, v]) => [f, v.slice()]);
+      st.lfu = { hit, victim, buckets, min: F.min, freq: new Map(F.freq), ev: F.ev, hits: hits.lfu };
+    }
+    /* FIFO: membership only on access; queue order on insert */
+    {
+      const hit = Q.inAt.has(k); let victim = null;
+      if (!hit) {
+        if (Q.q.length >= cap) { victim = Q.q.shift(); Q.inAt.delete(victim); Q.ev++; }
+        Q.q.push(k); Q.inAt.set(k, t);
+      }
+      if (hit) hits.fifo++;
+      st.fifo = { hit, victim, q: Q.q.slice(), inAt: new Map(Q.inAt), ev: Q.ev, hits: hits.fifo };
+    }
+    steps.push(st);
+  });
+  return steps;
+}
+
+/* ---------- state ---------- */
+const $ = id => document.getElementById(id);
+const S = { preset: PRESETS[0], keys: PRESETS[0].keys, cap: 3, cur: -1, steps: [], playing: false, timer: null, speed: 3 };
+const SPEEDS = [0, 1500, 1000, 650, 380, 200];
+
+/* ---------- build lanes ---------- */
+const lanesEl = $("lanes");
+const lanes = {};
+POLS.forEach(p => {
+  const el = document.createElement("article");
+  el.className = "lane " + p.id;
+  el.innerHTML = `
+    <div class="lane-head"><h2>${p.name}</h2><span class="rule">${p.rule}</span></div>
+    <div class="ds">${p.ds}</div>
+    <div class="verdict" aria-live="polite"></div>
+    <div class="stage"></div>
+    <div class="stats">
+      <div class="stat"><div class="v" data-s="h">0</div><div class="n">hits</div></div>
+      <div class="stat"><div class="v" data-s="m">0</div><div class="n">misses</div></div>
+      <div class="stat"><div class="v" data-s="e">0</div><div class="n">evictions</div></div>
+      <div class="stat rate"><div class="v" data-s="r">–</div><div class="n">hit rate</div></div>
+    </div>`;
+  lanesEl.appendChild(el);
+  lanes[p.id] = { el, stage: el.querySelector(".stage"), verdict: el.querySelector(".verdict"), nodes: new Map(), deco: null, p };
+});
+
+/* score cards */
+const scoreEl = $("score");
+const scoreCards = {};
+POLS.forEach(p => {
+  const c = document.createElement("div");
+  c.className = "score-card " + p.id;
+  c.innerHTML = `<div class="nm">${p.name}</div><div class="big"><span>–</span><small>%</small></div><div class="sub">0 / 0 hits</div><div class="bar"></div>`;
+  scoreEl.appendChild(c); scoreCards[p.id] = c;
+});
+
+/* presets */
+PRESETS.forEach(pr => { const o = document.createElement("option"); o.value = pr.id; o.textContent = pr.name; $("preset").appendChild(o); });
+
+/* ---------- layout ---------- */
+function cssPx(name) { return parseFloat(getComputedStyle(document.documentElement).getPropertyValue(name)) || 0; }
+function layoutFor(pid, snap, W) {
+  const N = cssPx("--node"), G = cssPx("--gap"), top = 26;
+  const H = top + S.cap * (N + G) + 6;
+  const items = [], deco = [];
+  if (pid === "lfu") {
+    const cols = snap ? snap.buckets : [];
+    const colW = N + 16;
+    const totalW = Math.max(1, cols.length) * colW;
+    const x0 = Math.max(8, (W - totalW) / 2) + 8;
+    const minExisting = cols.length ? cols[0][0] : null;
+    cols.forEach(([f, keys], ci) => {
+      const x = x0 + ci * colW;
+      deco.push({ type: "bcol", x: x - 6, y: top - 4, w: N + 12, h: keys.length * (N + G) + 4 });
+      deco.push({ type: "bhead", x, y: 4, text: "f=" + f, min: f === minExisting });
+      keys.forEach((k, i) => items.push({ k, x, y: top + i * (N + G), meta: "×" + f, victim: false }));
+    });
+    if (snap && cols.length && snap.freq.size >= S.cap) {
+      const last = cols[0][1][cols[0][1].length - 1];
+      const it = items.find(o => o.k === last); if (it) it.victim = true;
+    }
+    if (!cols.length) deco.push({ type: "side", x: 12, y: 8, text: "empty · buckets appear on insert" });
+    return { items, deco, H };
+  }
+  const x = Math.round(W / 2 - N / 2);
+  for (let i = 0; i < S.cap; i++) deco.push({ type: "slot", x, y: top + i * (N + G) });
+  const P = POLS.find(p => p.id === pid);
+  deco.push({ type: "side", x: 12, y: top + 4, text: P.top.replace(" · ", "<br>") });
+  deco.push({ type: "side", x: 12, y: top + (S.cap - 1) * (N + G) + 4, text: P.bottom.replace(" · ", "<br>") });
+  let order = [];
+  if (snap) order = pid === "lru" ? snap.list : snap.q.slice().reverse();
+  order.forEach((k, i) => {
+    const meta = pid === "lru" ? "t=" + snap.last.get(k) : "in t=" + snap.inAt.get(k);
+    items.push({ k, x, y: top + i * (N + G), meta, victim: false });
+    if (i < order.length - 1) deco.push({ type: "link", x, y: top + i * (N + G) + N, text: pid === "lru" ? "⇅" : "↓" });
+  });
+  if (order.length >= S.cap && items.length) items[items.length - 1].victim = true;
+  return { items, deco, H };
+}
+
+function renderLane(pid, animate) {
+  const lane = lanes[pid];
+  const snap = S.cur >= 0 ? S.steps[S.cur][pid] : null;
+  const prevKey = S.cur >= 0 ? S.steps[S.cur].k : null;
+  const W = lane.stage.clientWidth || 300;
+  const { items, deco, H } = layoutFor(pid, snap, W);
+  lane.stage.style.height = H + "px";
+
+  /* decorations: rebuilt each render */
+  if (lane.deco) lane.deco.remove();
+  const d = document.createElement("div");
+  deco.forEach(o => {
+    const e = document.createElement("div");
+    e.className = o.type + (o.min ? " min" : "");
+    e.style.left = o.x + "px"; e.style.top = o.y + "px";
+    if (o.w) { e.style.width = o.w + "px"; e.style.height = o.h + "px"; }
+    if (o.text) e.innerHTML = o.text + (o.min ? "·min" : "");
+    d.appendChild(e);
+  });
+  lane.stage.prepend(d); lane.deco = d;
+
+  /* nodes: keyed, FLIP via transform transitions */
+  const seen = new Set();
+  items.forEach(it => {
+    seen.add(it.k);
+    let n = lane.nodes.get(it.k);
+    const isNew = !n;
+    if (isNew) {
+      n = document.createElement("div");
+      n.className = "node";
+      n.innerHTML = `<b></b><small></small>`;
+      n.style.transform = `translate(${it.x}px, ${animate ? it.y - 34 : it.y}px) scale(${animate ? 0.7 : 1})`;
+      n.style.opacity = animate ? "0" : "1";
+      lane.stage.appendChild(n);
+      lane.nodes.set(it.k, n);
+      n.getBoundingClientRect();
+    }
+    n.querySelector("b").textContent = it.k;
+    n.querySelector("small").textContent = it.meta;
+    n.classList.toggle("victim", it.victim);
+    n.classList.toggle("fresh", animate && isNew);
+    n.classList.remove("out");
+    n.style.opacity = "1";
+    n.style.transform = `translate(${it.x}px, ${it.y}px)`;
+    if (animate && it.k === prevKey && snap && snap.hit) {
+      n.classList.remove("pulse"); void n.offsetWidth; n.classList.add("pulse");
+    }
+    if (isNew && animate) setTimeout(() => n.classList.remove("fresh"), 900);
+  });
+  lane.nodes.forEach((n, k) => {
+    if (seen.has(k)) return;
+    lane.nodes.delete(k);
+    if (animate && snap && snap.victim === k) {
+      const m = /translate\(([-\d.]+)px, ([-\d.]+)px\)/.exec(n.style.transform);
+      const x = m ? +m[1] : 0, y = m ? +m[2] : 0;
+      n.classList.remove("victim"); n.classList.add("out");
+      n.style.transform = `translate(${x + 70}px, ${y + 14}px) rotate(14deg) scale(.85)`;
+      setTimeout(() => n.remove(), 600);
+    } else n.remove();
+  });
+
+  /* verdict + stats */
+  const v = lane.verdict;
+  if (!snap) { v.className = "verdict"; v.innerHTML = `<span>empty · capacity ${S.cap} · waiting for the first request</span>`; }
+  else if (snap.hit) { v.className = "verdict hit"; v.innerHTML = `<span class="tag">HIT</span><span class="x">${S.steps[S.cur].k}</span><span>${pid === "lru" ? "spliced to head" : pid === "lfu" ? "promoted to f=" + snap.freq.get(S.steps[S.cur].k) : "found in set, order unchanged"}</span>`; }
+  else { v.className = "verdict miss"; v.innerHTML = `<span class="tag">MISS</span><span class="x">${S.steps[S.cur].k}</span><span>${snap.victim !== null ? "evicted " + snap.victim : "free slot filled"}</span>`; }
+  const t = S.cur + 1, h = snap ? snap.hits : 0;
+  lane.el.querySelector('[data-s="h"]').textContent = h;
+  lane.el.querySelector('[data-s="m"]').textContent = t - h;
+  lane.el.querySelector('[data-s="e"]').textContent = snap ? snap.ev : 0;
+  lane.el.querySelector('[data-s="r"]').textContent = t ? (100 * h / t).toFixed(1) + "%" : "–";
+}
+
+function renderScore() {
+  const t = S.cur + 1; let best = -1, bestId = null, tie = false;
+  POLS.forEach(p => {
+    const h = S.cur >= 0 ? S.steps[S.cur][p.id].hits : 0;
+    const c = scoreCards[p.id];
+    c.querySelector(".big span").textContent = t ? (100 * h / t).toFixed(1) : "–";
+    c.querySelector(".sub").textContent = `${h} / ${t} hits`;
+    c.querySelector(".bar").style.width = t ? (100 * h / t) + "%" : "0";
+    if (h > best) { best = h; bestId = p.id; tie = false; } else if (h === best) tie = true;
+  });
+  POLS.forEach(p => scoreCards[p.id].classList.toggle("lead", t > 0 && best > 0 && !tie && p.id === bestId));
+}
+
+/* ---------- tape ---------- */
+function buildTape() {
+  const tape = $("tape"); tape.innerHTML = "";
+  S.keys.forEach((k, i) => {
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "chip"; b.setAttribute("role", "listitem");
+    b.setAttribute("aria-label", `Jump to request ${i + 1}, key ${k}`);
+    b.innerHTML = `<span class="k">${k}</span><span class="dots"><i class="lru"></i><i class="lfu"></i><i class="fifo"></i></span><span class="t">${i + 1}</span>`;
+    b.addEventListener("click", () => { stop(); go(i, false); });
+    tape.appendChild(b);
+  });
+}
+function renderTape() {
+  [...$("tape").children].forEach((c, i) => {
+    c.classList.toggle("past", i < S.cur);
+    c.classList.toggle("now", i === S.cur);
+    const dots = c.querySelectorAll(".dots i");
+    POLS.forEach((p, j) => dots[j].classList.toggle("h", i <= S.cur && S.steps[i][p.id].hit));
+  });
+  $("stepinfo").innerHTML = `request <b>${S.cur + 1}</b> / ${S.keys.length}`;
+}
+
+/* ---------- charts ---------- */
+const NS = "http://www.w3.org/2000/svg";
+function svgEl(tag, attrs, parent) { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (parent) parent.appendChild(e); return e; }
+const colorVar = id => `var(--${id})`;
+
+function drawRunChart() {
+  const svg = $("runChart"); svg.innerHTML = "";
+  const W = 620, H = 250, l = 40, r = 14, t = 12, b = 30, n = S.keys.length;
+  const x = i => l + (n <= 1 ? 0 : (i / (n - 1)) * (W - l - r));
+  const y = v => t + (1 - v) * (H - t - b);
+  [0, .25, .5, .75, 1].forEach(v => {
+    svgEl("line", { x1: l, x2: W - r, y1: y(v), y2: y(v), class: "grid" }, svg);
+    svgEl("text", { x: l - 8, y: y(v) + 3.5, "text-anchor": "end" }, svg).textContent = (v * 100) + "%";
+  });
+  const ticks = n <= 24 ? [...Array(n).keys()] : [...Array(n).keys()].filter(i => i % 5 === 4 || i === 0);
+  ticks.forEach(i => { svgEl("text", { x: x(i), y: H - b + 16, "text-anchor": "middle" }, svg).textContent = i + 1; });
+  svgEl("text", { x: W - r, y: H - 2, "text-anchor": "end" }, svg).textContent = "request #";
+  const defs = svgEl("defs", {}, svg);
+  const clip = svgEl("clipPath", { id: "runClip" }, defs);
+  const rect = svgEl("rect", { x: 0, y: 0, height: H, width: 0 }, clip);
+  const pts = POLS.map(p => S.steps.map((s, i) => `${x(i).toFixed(1)},${y(s[p.id].hits / (i + 1)).toFixed(1)}`).join(" "));
+  POLS.forEach((p, j) => svgEl("polyline", { points: pts[j], fill: "none", stroke: colorVar(p.id), "stroke-width": 1.5, opacity: 0.22, "stroke-linejoin": "round" }, svg));
+  const g = svgEl("g", { "clip-path": "url(#runClip)" }, svg);
+  POLS.forEach((p, j) => svgEl("polyline", { points: pts[j], fill: "none", stroke: colorVar(p.id), "stroke-width": 2.6, "stroke-linejoin": "round", "stroke-linecap": "round" }, g));
+  const head = svgEl("line", { y1: t, y2: H - b, stroke: "var(--ink)", "stroke-width": 1, "stroke-dasharray": "3 3", opacity: 0 }, svg);
+  const dots = POLS.map(p => svgEl("circle", { r: 4.5, fill: colorVar(p.id), stroke: "var(--surface)", "stroke-width": 2, opacity: 0 }, svg));
+  const labels = POLS.map(p => { const e = svgEl("text", { "font-weight": 700, opacity: 0 }, svg); e.style.fill = colorVar(p.id); return e; });
+  svg._update = () => {
+    const i = S.cur;
+    rect.setAttribute("width", i < 0 ? 0 : x(i) + 6);
+    head.setAttribute("opacity", i < 0 ? 0 : 0.5);
+    if (i >= 0) { head.setAttribute("x1", x(i)); head.setAttribute("x2", x(i)); }
+    const placed = [];
+    POLS.forEach((p, j) => {
+      if (i < 0) { dots[j].setAttribute("opacity", 0); labels[j].setAttribute("opacity", 0); return; }
+      const v = S.steps[i][p.id].hits / (i + 1);
+      dots[j].setAttribute("cx", x(i)); dots[j].setAttribute("cy", y(v)); dots[j].setAttribute("opacity", 1);
+      let ly = y(v) + 4;
+      placed.forEach(py => { if (Math.abs(py - ly) < 12) ly = py + 12; });
+      placed.push(ly);
+      const right = x(i) > W - 90;
+      labels[j].setAttribute("x", right ? x(i) - 9 : x(i) + 9);
+      labels[j].setAttribute("text-anchor", right ? "end" : "start");
+      labels[j].setAttribute("y", ly); labels[j].setAttribute("opacity", 1);
+      labels[j].textContent = `${p.name} ${(v * 100).toFixed(0)}%`;
+    });
+  };
+  svg._update();
+}
+
+function drawSweep() {
+  const svg = $("sweepChart"); svg.innerHTML = "";
+  const W = 460, H = 250, l = 36, r = 14, t = 14, b = 34;
+  const caps = [1, 2, 3, 4, 5, 6, 7, 8];
+  const res = caps.map(c => { const s = simulate(S.keys, c); const last = s[s.length - 1]; return { c, lru: last.lru.hits, lfu: last.lfu.hits, fifo: last.fifo.hits }; });
+  const n = S.keys.length, maxH = n;
+  const step = (W - l - r) / caps.length;
+  const x = i => l + step * (i + 0.5);
+  const y = v => t + (1 - v / maxH) * (H - t - b);
+  const ticksY = [0, .25, .5, .75, 1].map(f => Math.round(f * maxH));
+  [...new Set(ticksY)].forEach(v => {
+    svgEl("line", { x1: l, x2: W - r, y1: y(v), y2: y(v), class: "grid" }, svg);
+    svgEl("text", { x: l - 8, y: y(v) + 3.5, "text-anchor": "end" }, svg).textContent = v;
+  });
+  const ci = caps.indexOf(S.cap);
+  if (ci >= 0) svgEl("rect", { x: x(ci) - step / 2 + 3, y: t - 6, width: step - 6, height: H - t - b + 12, rx: 10, fill: "none", stroke: "var(--ink)", "stroke-opacity": .35, "stroke-dasharray": "4 3" }, svg);
+  caps.forEach((c, i) => { const e = svgEl("text", { x: x(i), y: H - b + 18, "text-anchor": "middle" }, svg); e.textContent = c; if (c === S.cap) { e.style.fill = "var(--ink)"; e.setAttribute("font-weight", 700); } });
+  svgEl("text", { x: W - r, y: H - 2, "text-anchor": "end" }, svg).textContent = "capacity";
+  svgEl("text", { x: l - 8, y: t - 2, "text-anchor": "end" }, svg).textContent = "hits";
+  const bw = Math.min(11, (step - 14) / 3);
+  POLS.forEach((p, j) => {
+    res.forEach((rr, i) => {
+      const v = rr[p.id], bx = x(i) + (j - 1) * (bw + 2) - bw / 2;
+      svgEl("rect", { x: bx, y: y(v), width: bw, height: Math.max(0, y(0) - y(v)), rx: 2.5, fill: colorVar(p.id), opacity: rr.c === S.cap ? 1 : 0.78 }, svg);
+    });
+  });
+  // Belady detection
+  const an = [];
+  for (let i = 1; i < res.length; i++) if (res[i].fifo < res[i - 1].fifo) an.push(i);
+  const box = $("anomaly");
+  if (an.length) {
+    const i = an[0];
+    box.hidden = false;
+    box.innerHTML = `<b>Belady's anomaly detected.</b> FIFO gets ${res[i - 1].fifo} hits at capacity ${res[i - 1].c} but only ${res[i].fifo} at capacity ${res[i].c}. More memory, more misses. LRU never does this because it is a stack algorithm.`;
+    const e = svgEl("text", { x: x(i), y: y(res[i].fifo) - 8, "text-anchor": "middle", "font-weight": 700 }, svg);
+    e.style.fill = "var(--fifo)"; e.textContent = "↓";
+  } else box.hidden = true;
+}
+
+/* ---------- playback ---------- */
+function go(i, animate) {
+  S.cur = Math.max(-1, Math.min(S.keys.length - 1, i));
+  POLS.forEach(p => renderLane(p.id, animate));
+  renderScore(); renderTape();
+  $("runChart")._update && $("runChart")._update();
+  syncPlay();
+}
+function syncPlay() {
+  const atEnd = S.cur >= S.keys.length - 1;
+  $("play").innerHTML = S.playing
+    ? `<svg viewBox="0 0 16 16"><path d="M3 2h4v12H3zM9 2h4v12H9z"/></svg>Pause`
+    : `<svg viewBox="0 0 16 16"><path d="M3 2v12l11-6z"/></svg>${atEnd ? "Replay" : "Play"}`;
+}
+function tick() {
+  if (S.cur >= S.keys.length - 1) { stop(); return; }
+  go(S.cur + 1, true);
+  S.timer = setTimeout(tick, SPEEDS[S.speed]);
+}
+function play() {
+  if (S.cur >= S.keys.length - 1) go(-1, false);
+  S.playing = true; syncPlay();
+  S.timer = setTimeout(tick, S.cur < 0 ? 250 : SPEEDS[S.speed]);
+}
+function stop() { S.playing = false; clearTimeout(S.timer); syncPlay(); }
+
+function rebuild(keepStep) {
+  stop();
+  S.steps = simulate(S.keys, S.cap);
+  $("capVal").textContent = S.cap;
+  POLS.forEach(p => { lanes[p.id].nodes.forEach(n => n.remove()); lanes[p.id].nodes.clear(); });
+  buildTape(); drawRunChart(); drawSweep();
+  go(keepStep ? Math.min(S.cur, S.keys.length - 1) : -1, false);
+}
+function loadPreset(id) {
+  const pr = PRESETS.find(p => p.id === id);
+  S.preset = pr; S.keys = pr.keys.slice(); S.cap = pr.cap;
+  $("presetNote").textContent = pr.note;
+  $("customRow").hidden = id !== "custom";
+  if (id === "custom") $("customInput").value = pr.keys.join(" ");
+  rebuild(false);
+}
+
+$("play").addEventListener("click", () => S.playing ? stop() : play());
+$("fwd").addEventListener("click", () => { stop(); go(S.cur + 1, true); });
+$("back").addEventListener("click", () => { stop(); go(S.cur - 1, false); });
+$("reset").addEventListener("click", () => { stop(); go(-1, false); });
+$("capUp").addEventListener("click", () => { if (S.cap < 6) { S.cap++; rebuild(true); } });
+$("capDown").addEventListener("click", () => { if (S.cap > 1) { S.cap--; rebuild(true); } });
+$("speed").addEventListener("input", e => { S.speed = +e.target.value; });
+$("preset").addEventListener("change", e => loadPreset(e.target.value));
+$("customGo").addEventListener("click", () => {
+  const raw = $("customInput").value.trim();
+  const parts = raw.split(/[\s,]+/).filter(Boolean);
+  const bad = parts.find(s => !/^-?\d{1,6}$/.test(s));
+  if (!parts.length) { $("customErr").textContent = "Enter at least one key."; return; }
+  if (bad) { $("customErr").textContent = `"${bad}" is not an integer key. The C++ policies take int keys.`; return; }
+  if (parts.length > 120) { $("customErr").textContent = `That is ${parts.length} keys. Keep it to 120 or fewer.`; return; }
+  $("customErr").textContent = "";
+  S.keys = parts.map(Number); rebuild(false);
+});
+document.addEventListener("keydown", e => {
+  if (e.target.closest("input, select, textarea")) return;
+  if (e.key === " ") { e.preventDefault(); S.playing ? stop() : play(); }
+  else if (e.key === "ArrowRight") { stop(); go(S.cur + 1, true); }
+  else if (e.key === "ArrowLeft") { stop(); go(S.cur - 1, false); }
+});
+let rz; window.addEventListener("resize", () => { clearTimeout(rz); rz = setTimeout(() => POLS.forEach(p => renderLane(p.id, false)), 120); });
+
+$("copyBtn").addEventListener("click", () => {
+  const txt = "g++ -std=c++17 -Wall -Wextra main.cpp lru_cache.cpp lfu_cache.cpp fifo_cache.cpp -o cache_sim";
+  const done = () => { $("copyBtn").textContent = "Copied"; setTimeout(() => $("copyBtn").textContent = "Copy build command", 1600); };
+  const fallback = () => { const r = document.createRange(); r.selectNodeContents($("buildCmd")); const s = getSelection(); s.removeAllRanges(); s.addRange(r); $("copyBtn").textContent = "Selected. Press Ctrl+C"; };
+  try { navigator.clipboard.writeText(txt).then(done, fallback); } catch (_) { fallback(); }
+});
+
+/* ---------- thread-safety simulation ---------- */
+function ThreadSim(root, safe) {
+  const CAP = 2, KEYS = 6;
+  const r = rng(safe ? 11 : 29);
+  let cache, threads, owner, ops, maxSize, violations, clashes, crashed, tickN;
+  function reset() {
+    cache = []; owner = null; ops = 0; maxSize = 0; violations = 0; clashes = 0; crashed = false; tickN = 0;
+    threads = [1, 2, 3, 4].map(id => ({ id, ph: "idle", key: 0, seen: 0, clash: false }));
+  }
+  reset();
+  root.innerHTML = `
+    <div class="tsim-head"><span class="t">${safe ? "LRUCachePolicy · std::mutex" : "raw LRUCache · no lock"}</span><span class="badge" data-b></span></div>
+    <div class="trows">${[1, 2, 3, 4].map(i => `<div class="trow"><span class="id">T${i}</span><span class="ph" data-t="${i}">idle</span></div>`).join("")}</div>
+    <div class="meter" data-m></div>
+    <div class="tcount"><span>ops done <b data-c="ops">0</b></span><span>max size <b data-c="max">0</b></span><span>${safe ? "lock waits" : "cap violations"} <b data-c="v">0</b></span>${safe ? "" : `<span>concurrent list writes <b data-c="cl">0</b></span>`}</div>
+    <div class="crash" data-crash hidden><div><div class="big">Process aborted</div><code>heap corruption · exit code -1073740940</code><code>concurrent splice/pop on std::list + unordered_map</code><code style="margin-top:10px">restarting child…</code></div></div>`;
+  const q = s => root.querySelector(s);
+  let waits = 0;
+  function label(t) {
+    switch (t.ph) {
+      case "idle": return { txt: "idle", cls: "" };
+      case "lock": return { txt: `blocked on mutex · wants ${t.key}`, cls: "wait" };
+      case "get": return { txt: `access(${t.key})`, cls: safe ? "crit" : "" };
+      case "check": return { txt: `miss → size() = ${t.seen} vs cap ${CAP}`, cls: safe ? "crit" : "" };
+      case "evict": return { txt: `evict() · pop tail`, cls: t.clash ? "clash" : "mut" };
+      case "insert": return { txt: `insert(${t.key}) · push_front`, cls: t.clash ? "clash" : "mut" };
+      case "hit": return { txt: `hit ${t.key} · splice to head`, cls: t.clash ? "clash" : "mut" };
+      default: return { txt: t.ph, cls: "" };
+    }
+  }
+  function render() {
+    threads.forEach(t => { const e = q(`[data-t="${t.id}"]`); const l = label(t); e.textContent = (safe && owner === t.id && t.ph !== "lock" && t.ph !== "idle" ? "🔒 " : "") + l.txt; e.className = "ph " + l.cls; });
+    const m = q("[data-m]");
+    let html = "";
+    for (let i = 0; i < Math.max(CAP, cache.length); i++) {
+      if (i === CAP) html += `<span class="capline"></span>`;
+      const k = cache[i];
+      html += `<span class="cell ${k === undefined ? "" : i >= CAP ? "over" : "on"}">${k === undefined ? "" : k}</span>`;
+    }
+    if (cache.length <= CAP) html += `<span class="capline"></span>`;
+    m.innerHTML = html;
+    q('[data-c="ops"]').textContent = ops;
+    q('[data-c="max"]').textContent = maxSize;
+    q('[data-c="v"]').textContent = safe ? waits : violations;
+    if (!safe) q('[data-c="cl"]').textContent = clashes;
+    const b = q("[data-b]");
+    if (safe) { b.className = "badge ok"; b.textContent = `size ${cache.length} ≤ ${CAP} · invariant holds`; }
+    else if (violations || clashes) { b.className = "badge bad"; b.textContent = violations ? `size ${maxSize} > cap ${CAP} · invariant broken` : "data race on list links"; }
+    else { b.className = "badge"; b.textContent = "racing…"; }
+    q("[data-crash]").hidden = !crashed;
+  }
+  function step() {
+    if (crashed) return;
+    tickN++;
+    const order = threads.slice().sort(() => r() - 0.5);
+    let mutators = [];
+    order.forEach(t => {
+      if (!safe && r() < 0.25 && t.ph !== "idle") return; // scheduler stalls a thread
+      t.clash = false;
+      switch (t.ph) {
+        case "idle": case "hit": case "insert": case "evictdone":
+          if (t.ph !== "idle") { ops++; if (safe && owner === t.id) owner = null; }
+          t.key = Math.floor(r() * KEYS);
+          t.ph = safe ? "lock" : "get";
+          if (safe && owner === null) { owner = t.id; t.ph = "get"; }
+          break;
+        case "lock":
+          if (owner === null) { owner = t.id; t.ph = "get"; } else waits++;
+          break;
+        case "get": {
+          const i = cache.indexOf(t.key);
+          if (i >= 0) { cache.splice(i, 1); cache.unshift(t.key); t.ph = "hit"; mutators.push(t); }
+          else { t.seen = cache.length; t.ph = "check"; } // read size now, act next tick
+          break;
+        }
+        case "check":
+          if (t.seen >= CAP) { t.ph = "evict"; if (cache.length) cache.pop(); mutators.push(t); }
+          else { t.ph = "insert"; if (!cache.includes(t.key)) cache.unshift(t.key); mutators.push(t); }
+          break;
+        case "evict":
+          t.ph = "insert"; if (!cache.includes(t.key)) cache.unshift(t.key); mutators.push(t);
+          break;
+      }
+    });
+    if (!safe && mutators.length >= 2) { clashes++; mutators.forEach(t => t.clash = true); }
+    if (cache.length > CAP) violations++;
+    maxSize = Math.max(maxSize, cache.length);
+    render();
+    if (!safe && (clashes >= 4 || violations >= 3)) {
+      crashed = true; render();
+      setTimeout(() => { reset(); render(); }, 3200);
+    }
+  }
+  render();
+  return { step };
+}
+const sims = [ThreadSim($("tsafe"), true), ThreadSim($("tunsafe"), false)];
+let tRun = true, tVisible = false;
+setInterval(() => { if (tRun && tVisible && !document.hidden) sims.forEach(s => s.step()); }, 750);
+try {
+  new IntersectionObserver(es => { tVisible = es.some(e => e.isIntersecting); }).observe($("threads"));
+} catch (_) { tVisible = true; }
+$("tpause").addEventListener("click", () => { tRun = !tRun; $("tpause").textContent = tRun ? "Pause threads" : "Resume threads"; });
+
+/* ---------- boot: open mid-run so the first frame shows real state ---------- */
+loadPreset("main");
+document.fonts && document.fonts.ready.then(() => POLS.forEach(p => renderLane(p.id, false)));
+go(7, false);
+})();
+</script>
