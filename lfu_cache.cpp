@@ -42,18 +42,28 @@ void LFUCachePolicy::insert(int key) {
 void LFUCachePolicy::remove() {
     if (map_.empty())
         return;
-    // find(), not operator[]: scanning with [] would *insert* an empty list at
-    // every frequency we skip past, growing buckets_ while searching.
+    // Invariant: whenever the cache is non-empty, buckets_[minFreq_] exists and
+    // is non-empty, so the victim is found in O(1) with no scanning.
     auto bucket = buckets_.find(minFreq_);
-    while (bucket == buckets_.end() || bucket->second.empty()) {
-        ++minFreq_;
-        bucket = buckets_.find(minFreq_);
-    }
-
     int victim = bucket->second.back();  // LRU among the min-frequency keys
     bucket->second.pop_back();
-    if (bucket->second.empty())
-        buckets_.erase(bucket);
     map_.erase(victim);
     ++evictions_;
+
+    if (bucket->second.empty()) {
+        buckets_.erase(bucket);
+        // On the insert() path the new key resets minFreq_ to 1 right after
+        // this, so nothing else is needed. An explicit remove() has no such
+        // reset, and the next-lowest frequency can be arbitrarily far above the
+        // old one (e.g. 1 -> 1,000,000). Stepping minFreq_ up one at a time
+        // would cost O(max frequency); scanning the live keys instead is bounded
+        // by the capacity.
+        if (!map_.empty()) {
+            int lowest = map_.begin()->second.freq;
+            for (const auto& kv : map_)
+                if (kv.second.freq < lowest)
+                    lowest = kv.second.freq;
+            minFreq_ = lowest;
+        }
+    }
 }

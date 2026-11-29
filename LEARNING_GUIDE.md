@@ -281,7 +281,7 @@ minFreq_    = 1            <- lowest frequency currently in the cache
 |-----------|-------|
 | `access` (hit) | take the key out of bucket *f*, put it at the front of bucket *f+1*. If bucket *f* became empty, delete it, and if *f* was the minimum, `minFreq_` goes up by one |
 | `insert` | if full: `remove()`. New key goes into bucket 1, so `minFreq_ = 1` |
-| `remove` | go to bucket `minFreq_`, evict its **back** (the least recently used among the least frequently used). This is the **tie-break** |
+| `remove` | go to bucket `minFreq_`, evict its **back** (the least recently used among the least frequently used). This is the **tie-break**. If that emptied the bucket and keys remain, find the new lowest frequency by scanning the keys (only needed when `remove()` is called directly; `insert` resets `minFreq_` to 1 anyway) |
 
 Each map entry stores the key's frequency **and** an iterator to its box in its
 bucket, so every step is O(1).
