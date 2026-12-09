@@ -1,11 +1,14 @@
 # Cache Simulator
 
-A focused C++ cache-replacement-policy simulator built for SDE-1 coding-interview
-prep. It implements the three all-time-favourite policies behind one interface and
-lets you compare them on a request stream.
+![C++17](https://img.shields.io/badge/C%2B%2B-17-blue)
 
-The whole point is **defensibility**: every policy is O(1) per operation with a
-design you can whiteboard from memory in 15–20 minutes.
+A C++17 cache-replacement-policy simulator. It implements LRU, LFU and FIFO
+behind one Strategy interface and compares their hit rates on a shared request
+stream.
+
+Every policy runs in O(1) average time per operation, the LRU policy has a
+thread-safe adapter, and all three are checked by randomized differential tests
+against a reference model.
 
 ## Quick start
 
@@ -35,7 +38,7 @@ access/insert/remove sequences, plus a regression test for LFU `remove()`.
 | File | Purpose |
 |------|---------|
 | `cache_policy.h` | `CachePolicy` interface — the Strategy base class |
-| `lru_cache.h/.cpp` | standalone `LRUCache` (whiteboard version, not thread-safe) + `LRUCachePolicy` adapter (thread-safe) |
+| `lru_cache.h/.cpp` | standalone `LRUCache` (standalone version, not thread-safe) + `LRUCachePolicy` adapter (thread-safe) |
 | `lfu_cache.h/.cpp` | `LFUCachePolicy` — frequency buckets + `minFreq` |
 | `fifo_cache.h/.cpp` | `FIFOCachePolicy` — queue + membership set |
 | `main.cpp` | driver: policy comparison report + thread-safety demo |
@@ -47,8 +50,7 @@ access/insert/remove sequences, plus a regression test for LFU `remove()`.
   `insert` / `remove` / `name`). Swapping a policy is adding a subclass, never
   touching the driver.
 - **Composition, not duplication**: `LRUCachePolicy` wraps the standalone
-  `LRUCache`; the O(1) core is written once. This is a good talking point —
-  "adapter + strategy, reuse the core."
+  `LRUCache`; the O(1) core is written once (adapter + strategy).
 - **Interface semantics**: `access(key)` returns hit/miss and updates *state on
   hit only*. `insert(key)` evicts internally when full, so callers never reason
   about capacity. `remove()` is the explicit single eviction (for manual use).
@@ -88,8 +90,8 @@ the parent's output.
 time — so contention caps throughput; the mutex is the whole design's throughput
 bottleneck. Fine-grained alternatives (per-segment locks on the hash map, or a
 lock-free structure) give higher concurrency but are much harder to get right.
-For a cache interview, "correct with a single coarse lock, then discuss finer
-graining" is the defensible answer.
+A single coarse lock was chosen for correctness first; finer-grained locking is
+the natural next step.
 
 ## Complexity (average case)
 
@@ -146,7 +148,7 @@ them around by frequency — whereas FIFO throws out anything regardless of use.
 - **FIFO — queue + set.** The queue is insertion order itself; the set gives O(1)
   membership for `access`.
 
-## Likely interview follow-ups
+## Design FAQ
 
 **1. How would you make this thread-safe?**
 Wrap each policy in a coarse `std::mutex` protecting `access`/`insert`/`remove`;
@@ -167,7 +169,7 @@ evict in O(1); within a bucket keep recency order for the tie-break. Dedicated
 A heap gives O(log n) per `bump`/`evict`, and the heap key (freq, lastUse) changes
 on every hit, so you'd need heap-updates and stale-entry lazy deletions — more
 code, O(log n) worst-case. Frequency buckets are O(1) amortized and simpler to
-defend under time pressure.
+reason about.
 
 **4. What's the difference between FIFO and LRU, and why does LRU do better?**
 FIFO evicts by *insertion order*, ignoring how often a key is touched; a hot key
@@ -179,7 +181,6 @@ misses when given *more* capacity; LRU is a stack algorithm and never does that.
 
 ## Why the "standalone LRU" exists
 
-Interviews ask "design LRU cache" with `get(key)`/`put(key)` — `lru_cache.h`'s
-`LRUCache` is that clean answer. `LRUCachePolicy` is a ~10-line adapter that slots
-it into the simulator. If you can reproduce `LRUCache` from memory, the rest of
-the project is just a wrapper.
+`lru_cache.h`'s `LRUCache` is the classic `get(key)`/`put(key)` LRU cache on its
+own. `LRUCachePolicy` is a ~10-line adapter that slots
+it into the simulator, so the O(1) core is shared rather than duplicated.
